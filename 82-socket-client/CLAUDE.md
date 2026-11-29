@@ -34,8 +34,8 @@
 
 ## 4) 검증 프로그램
 
-- `user/echo_client.c`(initrd의 `echoclient`): `46-musl-hello`처럼 musl-static으로 빌드한 평범한 리눅스 C 프로그램이다. `socket`/`connect`/`getsockname`/`getpeername`/`write`/`read`/`shutdown`/`close`를 libc로 호출해 `10.0.2.2:7000`(인자로 포트 변경)에 접속하고 다음을 `printf`로 출력한다 — 연결 전 `getpeername`(`ENOTCONN`), `connect`, 두 번째 `connect`(`EISCONN`), 로컬/상대 주소, 짧은 메시지 왕복, 송신 버퍼(4096)보다 큰 6000바이트 `write` 한 번 + `read` 왕복(내용 비교), `shutdown(SHUT_WR)` 뒤 서버가 닫아 `read`가 0, 아무도 안 듣는 포트(7999)로의 `connect`(`ECONNREFUSED`). 이 프로그램의 목적은 소켓·TCP 구현이 얼마나 견고한지 재는 것이 아니라, 리눅스 프로그램이 쓰는 호출 흐름이 이 OS에서 그대로 도는 것을 보이는 것이다.
-- `tools/echo_server.py`: 받은 걸 그대로 돌려주고 상대 EOF에서 닫는다. 호스트에서 `python3 tools/echo_server.py`로 띄운다.
+- `user/echo_client.c`(initrd의 `echoclient`): `46-musl-hello`처럼 musl-static으로 빌드한 평범한 리눅스 C 프로그램이다. `socket` → `connect` → `write("hello socket\n")` → `read` → `close`를 libc로 호출해 `10.0.2.2:7000`(인자로 포트 변경)에 접속하고 결과를 `printf`로 출력한다. 이 프로그램의 목적은 소켓·TCP 구현이 얼마나 견고한지 재는 것이 아니라, 리눅스 프로그램이 쓰는 호출 흐름이 이 OS에서 그대로 도는 것을 보이는 것이다.
+- `tools/echo_server.py`: 연결을 하나씩 받아 상대 EOF까지 그대로 돌려주고 닫은 뒤 다음 연결을 기다린다. 호스트에서 `python3 tools/echo_server.py`로 띄운다.
 
 ## 검증
 
@@ -44,24 +44,17 @@
 ```
 $ echoclient
 echo: socket fd=3
-echo: getpeername before connect: Socket not connected
 echo: connect 10.0.2.2:7000
 echo: connect ok
-echo: connect again: Socket is connected
-echo: local 10.0.2.15:49152 len=16
-echo: peer  10.0.2.2:7000 len=16
 echo: sent 13 bytes
 echo: recv 13 bytes: hello socket
-echo: big write=6000
-echo: big read=6000 OK
-echo: read after peer close=0
-echo: connect to closed port: Connection refused
 process 1 exited: code=0
 ```
 
-- 서버 쪽은 `EOF after 6013 bytes`(13 + 6000)를 찍는다. 같은 실행을 연달아 두 번 해도 둘 다 통과하고 두 번째 로컬 포트가 49154(사이의 거절된 `connect`가 49153을 썼다)라, `held`/`release`로 슬롯이 정리되는 것도 확인됐다.
+- 호스트 서버는 `accepted 127.0.0.1:<port>` 뒤 `closed`를 찍는다.
 - `rm -rf build` 뒤 전체 빌드가 끝나고 `grub-file --is-x86-multiboot2`가 exit 0이다. 경고는 81과 같은 기존 경고뿐이다.
 - 이 환경에서는 QEMU 모니터 `sendkey`(`-monitor unix:...`)로 셸에 입력해 자동화해 확인했다.
+- **에러 경로는 이번 단계에서 검증하지 않는다.** `connect` 중복 호출(`EISCONN`), 연결 전 `getpeername`(`ENOTCONN`), 닫힌 포트 접속(`ECONNREFUSED`), 6000바이트 송신 버퍼 초과 왕복, `shutdown(SHUT_WR)` 뒤 EOF, `getsockname`/`getpeername` 값은 구현만 되어 있고 검증 프로그램이 다루지 않는다(글의 분량을 위해 정상 경로만 남겼다).
 
 ### 기존 서브시스템과의 정합 확인
 
